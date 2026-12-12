@@ -15,7 +15,9 @@ use smitten_core::JoystickId;
 use crate::context;
 use crate::gamepad_mapping;
 use crate::input::JoystickState;
-use crate::{GamepadAxis, GamepadButton, GamepadInput, JoystickHat, JoystickInput};
+use crate::{
+    GamepadAxis, GamepadButton, GamepadInput, GamepadSensor, JoystickHat, JoystickInput, Vec3,
+};
 
 /// A handle to a connected joystick or gamepad.
 ///
@@ -234,6 +236,51 @@ impl Joystick {
     /// Stops any rumble. Returns whether the gamepad took the request.
     pub fn stop_vibration(&self) -> bool {
         self.set_vibration(0.0, 0.0, 0.0)
+    }
+
+    /// Whether the gamepad has `sensor`, such as the gyro in most
+    /// PlayStation and Switch controllers.
+    pub fn has_sensor(&self, sensor: GamepadSensor) -> bool {
+        context::with(|ctx| ctx.backend.gamepad_has_sensor(self.id, sensor))
+    }
+
+    /// Turns the gamepad's `sensor` on or off. Sensors start off, as they
+    /// cost the gamepad battery; turn one on before reading it with
+    /// [`sensor`](Self::sensor).
+    ///
+    /// Returns whether the gamepad took the request: `false` for one
+    /// without that sensor or that has been unplugged.
+    pub fn set_sensor_enabled(&self, sensor: GamepadSensor, enabled: bool) -> bool {
+        context::with(|ctx| {
+            ctx.backend
+                .set_gamepad_sensor_enabled(self.id, sensor, enabled)
+        })
+    }
+
+    /// Whether the gamepad's `sensor` is on.
+    pub fn is_sensor_enabled(&self, sensor: GamepadSensor) -> bool {
+        context::with(|ctx| ctx.backend.gamepad_sensor_enabled(self.id, sensor))
+    }
+
+    /// The latest reading of the gamepad's `sensor`, or `None` while it is
+    /// off, missing or the gamepad is unplugged. See [`GamepadSensor`] for
+    /// the axes and units.
+    ///
+    /// ```no_run
+    /// use smitten::{GamepadSensor, joystick};
+    ///
+    /// for pad in joystick::gamepads() {
+    ///     pad.set_sensor_enabled(GamepadSensor::Gyro, true);
+    /// }
+    /// // later, each frame
+    /// for pad in joystick::gamepads() {
+    ///     if let Some(turn) = pad.sensor(GamepadSensor::Gyro) {
+    ///         println!("turning {:.2} rad/s to the left", turn.y);
+    ///     }
+    /// }
+    /// ```
+    pub fn sensor(&self, sensor: GamepadSensor) -> Option<Vec3> {
+        context::with(|ctx| ctx.backend.gamepad_sensor(self.id, sensor)).map(Vec3::from)
     }
 }
 

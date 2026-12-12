@@ -24,8 +24,8 @@ use smitten_core::backend::{
 };
 use smitten_core::{
     CompareMode, Config, Cursor, DisplayOrientation, Filter, FullscreenType, GamepadAxis,
-    GamepadButton, JoystickHat, JoystickId, JoystickInfo, Key, MessageBoxKind, MouseButton,
-    PixelFormat, PowerInfo, PowerState, TouchId, WindowState, Wrap,
+    GamepadButton, GamepadSensor, JoystickHat, JoystickId, JoystickInfo, Key, MessageBoxKind,
+    MouseButton, PixelFormat, PowerInfo, PowerState, TouchId, WindowState, Wrap,
 };
 
 use renderer::Renderer;
@@ -96,6 +96,10 @@ impl SdlBackend {
             if !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) {
                 return Err(format!("SDL_Init failed: {}", sdl_error()));
             }
+            // A motion sensor reports hundreds of times a second. Games
+            // read its latest value instead, which SDL keeps without
+            // queueing an event for every report.
+            SDL_SetEventEnabled(SDL_EVENT_GAMEPAD_SENSOR_UPDATE.into(), false);
 
             // Hidden until it has been placed and given its mode, so it
             // does not appear in one place and then jump to another.
@@ -1202,6 +1206,41 @@ impl Backend for SdlBackend {
         unsafe { SDL_RumbleGamepad(gamepad, strength(low), strength(high), milliseconds) }
     }
 
+    fn gamepad_has_sensor(&self, id: JoystickId, sensor: GamepadSensor) -> bool {
+        let Some(&gamepad) = self.gamepads.get(&id.0) else {
+            return false;
+        };
+        // SAFETY: the gamepad is open.
+        unsafe { SDL_GamepadHasSensor(gamepad, sdl_sensor(sensor)) }
+    }
+
+    fn set_gamepad_sensor_enabled(
+        &mut self,
+        id: JoystickId,
+        sensor: GamepadSensor,
+        enabled: bool,
+    ) -> bool {
+        let Some(&gamepad) = self.gamepads.get(&id.0) else {
+            return false;
+        };
+        // SAFETY: the gamepad is open.
+        unsafe { SDL_SetGamepadSensorEnabled(gamepad, sdl_sensor(sensor), enabled) }
+    }
+
+    fn gamepad_sensor_enabled(&self, id: JoystickId, sensor: GamepadSensor) -> bool {
+        let Some(&gamepad) = self.gamepads.get(&id.0) else {
+            return false;
+        };
+        // SAFETY: the gamepad is open.
+        unsafe { SDL_GamepadSensorEnabled(gamepad, sdl_sensor(sensor)) }
+    }
+
+    fn gamepad_sensor(&self, id: JoystickId, sensor: GamepadSensor) -> Option<[f32; 3]> {
+        let &gamepad = self.gamepads.get(&id.0)?;
+        // SAFETY: the gamepad is open.
+        unsafe { read_gamepad_sensor(gamepad, sensor) }
+    }
+
     fn set_title(&mut self, title: &str) {
         let title = c_string(title);
         // SAFETY: the window is alive and SDL copies the string.
@@ -1867,6 +1906,35 @@ fn mouse_button(button: u8) -> Option<MouseButton> {
     .map(|&(_, button)| button)
 }
 
+/// SDL's name for a gamepad sensor.
+fn sdl_sensor(sensor: GamepadSensor) -> SDL_SensorType {
+    match sensor {
+        GamepadSensor::Gyro => SDL_SENSOR_GYRO,
+        GamepadSensor::Accelerometer => SDL_SENSOR_ACCEL,
+    }
+}
+
+/// The latest reading of an open gamepad's `sensor`, or `None` while the
+/// sensor is off or missing.
+///
+/// # Safety
+///
+/// `gamepad` must be open.
+unsafe fn read_gamepad_sensor(
+    gamepad: *mut SDL_Gamepad,
+    sensor: GamepadSensor,
+) -> Option<[f32; 3]> {
+    let sensor = sdl_sensor(sensor);
+    let mut values = [0.0_f32; 3];
+    // SAFETY: the caller keeps the gamepad open, and `values` has room for
+    // the three numbers asked for.
+    let read = unsafe {
+        SDL_GamepadSensorEnabled(gamepad, sensor)
+            && SDL_GetGamepadSensorData(gamepad, sensor, values.as_mut_ptr(), 3)
+    };
+    read.then_some(values)
+}
+
 fn gamepad_button(button: u8) -> Option<GamepadButton> {
     use GamepadButton::*;
     let button = i32::from(button);
@@ -2244,6 +2312,84 @@ mod tests {
         assert_eq!(key_from_scancode(SDL_SCANCODE_F15), Some(Key::F15));
         assert_eq!(key_from_keycode(SDLK_KP_PLUS), Some(Key::KpPlus));
         assert_eq!(key_from_keycode(SDLK_EXCLAIM), Some(Key::Exclaim));
+    }
+
+    /// A virtual gamepad with a gyro and an accelerometer, made through
+    /// SDL's own virtual joysticks, read back the way the backend reads
+    /// a real one.
+    #[test]
+    fn reads_a_gamepads_motion_sensors_once_they_are_on() {
+        // SAFETY: plain SDL calls; only the gamepad subsystem, which may be
+        // used from any thread, is started. The descriptor and sensor
+        // list outlive the attach call, and every handle is released.
+        unsafe {
+            assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", sdl_error());
+            let sensors = [
+                SDL_VirtualJoystickSensorDesc {
+                    r#type: SDL_SENSOR_GYRO,
+                    rate: 200.0,
+                },
+                SDL_VirtualJoystickSensorDesc {
+                    r#type: SDL_SENSOR_ACCEL,
+                    rate: 200.0,
+                },
+            ];
+            let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+            SDL_INIT_INTERFACE(&mut desc);
+            desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+            desc.naxes = 6;
+            desc.nbuttons = 15;
+            desc.nsensors = 2;
+            desc.sensors = sensors.as_ptr();
+            let id = SDL_AttachVirtualJoystick(&desc);
+            assert_ne!(id.0, 0, "{}", sdl_error());
+            let joystick = SDL_OpenJoystick(id);
+            let gamepad = SDL_OpenGamepad(id);
+            assert!(!gamepad.is_null(), "{}", sdl_error());
+
+            assert!(SDL_GamepadHasSensor(
+                gamepad,
+                sdl_sensor(GamepadSensor::Gyro)
+            ));
+            assert!(SDL_GamepadHasSensor(
+                gamepad,
+                sdl_sensor(GamepadSensor::Accelerometer)
+            ));
+            // off until asked for, so nothing is read
+            assert_eq!(read_gamepad_sensor(gamepad, GamepadSensor::Gyro), None);
+
+            assert!(SDL_SetGamepadSensorEnabled(
+                gamepad,
+                sdl_sensor(GamepadSensor::Gyro),
+                true
+            ));
+            let turn = [0.5_f32, -1.25, 2.0];
+            assert!(SDL_SendJoystickVirtualSensorData(
+                joystick,
+                SDL_SENSOR_GYRO,
+                0,
+                turn.as_ptr(),
+                3
+            ));
+            SDL_UpdateGamepads();
+            assert_eq!(
+                read_gamepad_sensor(gamepad, GamepadSensor::Gyro),
+                Some(turn)
+            );
+            // the other sensor stays off
+            assert_eq!(
+                read_gamepad_sensor(gamepad, GamepadSensor::Accelerometer),
+                None
+            );
+
+            SDL_SetGamepadSensorEnabled(gamepad, sdl_sensor(GamepadSensor::Gyro), false);
+            assert_eq!(read_gamepad_sensor(gamepad, GamepadSensor::Gyro), None);
+
+            SDL_CloseGamepad(gamepad);
+            SDL_CloseJoystick(joystick);
+            SDL_DetachVirtualJoystick(id);
+            SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        }
     }
 
     #[test]

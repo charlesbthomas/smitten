@@ -98,6 +98,31 @@ impl GamepadAxis {
     }
 }
 
+/// A motion sensor built into a gamepad.
+///
+/// Many PlayStation and Switch controllers, and some others, have both. A
+/// sensor reports three numbers, one for each of the gamepad's axes as it
+/// is held in front of the player: x points to the right, y up and z
+/// toward the player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GamepadSensor {
+    /// How fast the gamepad is turning, in radians per second, about each
+    /// axis: x is pitch (positive tips the far end up), y is yaw
+    /// (positive turns it to the left) and z is roll (positive tilts it to
+    /// the left), each counter-clockwise as seen from the end of its axis.
+    /// At rest it reads close to zero.
+    Gyro,
+    /// The gamepad's acceleration along each axis, in metres per second
+    /// squared, gravity included: held level and still it reads about 9.8
+    /// on y.
+    Accelerometer,
+}
+
+impl GamepadSensor {
+    /// Every sensor, in a fixed order usable for indexing.
+    pub const ALL: [GamepadSensor; 2] = [GamepadSensor::Gyro, GamepadSensor::Accelerometer];
+}
+
 /// The direction a joystick's hat (a small digital pad) is pushed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[allow(missing_docs)] // The variants are named for what they are.

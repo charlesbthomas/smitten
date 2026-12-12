@@ -89,8 +89,8 @@ pub use result::{Error, Result};
 pub use smitten_core::{
     Blend, BlendAlphaMode, BlendMode, Color, CompareMode, Config, CullMode, Cursor,
     DisplayOrientation, Filter, FullscreenType, GamepadAxis, GamepadButton, GamepadInput,
-    JoystickHat, JoystickInput, Key, MessageBoxKind, MouseButton, ParseNameError, PixelFormat,
-    Scaling, StencilAction, TouchId, VertexWinding, Wrap,
+    GamepadSensor, JoystickHat, JoystickInput, Key, MessageBoxKind, MouseButton, ParseNameError,
+    PixelFormat, Scaling, StencilAction, TouchId, VertexWinding, Wrap,
 };
 
 use std::path::Path;

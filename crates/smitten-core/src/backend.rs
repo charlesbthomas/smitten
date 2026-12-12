@@ -13,9 +13,9 @@ use std::path::PathBuf;
 
 use crate::{
     BlendAlphaMode, BlendMode, Color, CompareMode, Cursor, DepthMode, DisplayOrientation, Filter,
-    FullscreenType, GamepadAxis, GamepadButton, JoystickHat, JoystickId, JoystickInfo, Key,
-    MessageBoxKind, MouseButton, PixelFormat, PowerInfo, StencilMode, TouchId, VertexWinding,
-    WindowState, Wrap,
+    FullscreenType, GamepadAxis, GamepadButton, GamepadSensor, JoystickHat, JoystickId,
+    JoystickInfo, Key, MessageBoxKind, MouseButton, PixelFormat, PowerInfo, StencilMode, TouchId,
+    VertexWinding, WindowState, Wrap,
 };
 
 /// What [`Backend::create_render_target_with`] makes.
@@ -1315,6 +1315,26 @@ pub trait Backend {
     /// 0 to 1 for `seconds`, replacing any rumble in progress. Zero
     /// strengths stop it. Returns whether the gamepad took the request.
     fn rumble_gamepad(&mut self, id: JoystickId, low: f32, high: f32, seconds: f32) -> bool;
+
+    /// Whether the gamepad `id` has `sensor`.
+    fn gamepad_has_sensor(&self, id: JoystickId, sensor: GamepadSensor) -> bool;
+
+    /// Turns the gamepad's `sensor` on or off. Sensors start off, as they
+    /// cost the gamepad battery. Returns whether the gamepad took the
+    /// request: `false` for one without that sensor.
+    fn set_gamepad_sensor_enabled(
+        &mut self,
+        id: JoystickId,
+        sensor: GamepadSensor,
+        enabled: bool,
+    ) -> bool;
+
+    /// Whether the gamepad's `sensor` is on.
+    fn gamepad_sensor_enabled(&self, id: JoystickId, sensor: GamepadSensor) -> bool;
+
+    /// The latest reading of the gamepad's `sensor`, as x, y and z, or
+    /// `None` if it is off or missing.
+    fn gamepad_sensor(&self, id: JoystickId, sensor: GamepadSensor) -> Option<[f32; 3]>;
 
     /// Sets the window title.
     /// The window's title.
