@@ -145,6 +145,30 @@ fn gamepad_pressed(&mut self, pad: Joystick, button: GamepadButton) {
 `set_vibration(left, right, seconds)` rumbles the heavy and light motors;
 the `rumble` example lets you try it with a real controller.
 
+Many PlayStation and Switch controllers have a gyro and an accelerometer.
+`has_sensor` says whether a pad has one. Sensors start off, to save the
+pad's battery, so turn one on with `set_sensor_enabled` and then read its
+latest value each frame with `sensor`, which is `None` while it is off:
+
+```rust
+use smitten::{GamepadSensor, Joystick};
+
+fn joystick_added(&mut self, pad: Joystick) {
+    if pad.has_sensor(GamepadSensor::Gyro) {
+        pad.set_sensor_enabled(GamepadSensor::Gyro, true);
+    }
+}
+
+fn update(&mut self, dt: f32) {
+    for pad in joystick::gamepads() {
+        if let Some(turn) = pad.sensor(GamepadSensor::Gyro) {
+            // radians per second: x pitch, y yaw (left is positive), z roll
+            self.aim_yaw += turn.y * dt;
+        }
+    }
+}
+```
+
 Other joysticks can be read by their raw buttons, axes and hats, through
 `joystick::joysticks()` and the `joystick_*` callbacks, or given a mapping
 with `joystick::set_gamepad_mapping` to make them gamepads.

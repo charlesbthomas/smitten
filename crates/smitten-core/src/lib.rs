@@ -29,8 +29,8 @@ pub use config::{Config, Scaling};
 pub use cull::{CullMode, VertexWinding};
 pub use filter::{Filter, Wrap};
 pub use input::{
-    GamepadAxis, GamepadButton, GamepadInput, JoystickHat, JoystickId, JoystickInfo, JoystickInput,
-    MouseButton, TouchId,
+    GamepadAxis, GamepadButton, GamepadInput, GamepadSensor, JoystickHat, JoystickId, JoystickInfo,
+    JoystickInput, MouseButton, TouchId,
 };
 pub use key::Key;
 pub use parse::ParseNameError;
