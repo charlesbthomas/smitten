@@ -1,0 +1,15 @@
+// Written by `cargo smitten package --android`; changes are overwritten.
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+include ':app'

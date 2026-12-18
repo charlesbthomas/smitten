@@ -5,6 +5,8 @@
 //! This is the only Smitten crate that contains `unsafe` code or links a
 //! native library.
 
+#[cfg(target_os = "android")]
+pub mod android;
 mod audio;
 mod renderer;
 mod shader;

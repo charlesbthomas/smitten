@@ -49,13 +49,13 @@ fn main() {
 - **A blue error screen** instead of a vanishing window when a game panics,
   and **hot reload** of images, shaders, fonts and sounds while it runs.
 - **`cargo smitten package`**, which builds a release with SDL linked in and
-  zips it with the game's assets, or makes a `.app` with an icon on macOS.
-  The assets can be filtered with include and exclude patterns, or built
-  into the executable.
+  zips it with the game's assets, makes a `.app` with an icon on macOS, or
+  an APK for Android with `--android`. The assets can be filtered with
+  include and exclude patterns, or built into the executable.
 
-Smitten runs on Windows, Linux and macOS. Rendering uses SDL's GPU API:
-Vulkan on Windows and Linux, and Metal on macOS, with your WGSL shaders
-translated for each.
+Smitten runs on Windows, Linux and macOS, and on Android (experimental).
+Rendering uses SDL's GPU API: Vulkan on Windows, Linux and Android, and
+Metal on macOS, with your WGSL shaders translated for each.
 
 ## Quick start
 

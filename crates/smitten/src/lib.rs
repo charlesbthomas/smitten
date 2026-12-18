@@ -92,8 +92,49 @@ pub use smitten_core::{
     GamepadSensor, JoystickHat, JoystickInput, Key, MessageBoxKind, MouseButton, ParseNameError,
     PixelFormat, Scaling, StencilAction, TouchId, VertexWinding, Wrap,
 };
+#[cfg(target_os = "android")]
+#[doc(hidden)]
+pub use smitten_sdl::android;
 
 use std::path::Path;
+
+/// Makes `entry` the game's start on Android, where the game is a library
+/// that SDL's Java side calls into rather than a program with a `main`.
+/// Put it in the game's library, naming the function that runs the game;
+/// elsewhere it does nothing:
+///
+/// ```ignore
+/// pub fn run() {
+///     smitten::run::<MyGame>(Config::default());
+/// }
+///
+/// smitten::android_main!(run);
+/// ```
+///
+/// The program's own `main` (in `src/main.rs`) calls `run` too.
+///
+/// `entry` is a `fn()`, called once the game's assets are in place.
+/// `cargo smitten package --android` builds the APK. A panic goes to
+/// Android's log under the package's name (`adb logcat -s <name>`).
+#[macro_export]
+macro_rules! android_main {
+    ($entry:path) => {
+        /// SDL's Java side calls this to start the game.
+        ///
+        /// # Safety
+        ///
+        /// `argv` holds `argc` NUL-terminated strings, as SDL passes them.
+        #[cfg(target_os = "android")]
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn SDL_main(
+            argc: ::std::ffi::c_int,
+            argv: *const *const ::std::ffi::c_char,
+        ) -> ::std::ffi::c_int {
+            // SAFETY: SDL passes argc NUL-terminated strings in argv.
+            unsafe { $crate::android::main(argc, argv, env!("CARGO_PKG_NAME"), $entry) }
+        }
+    };
+}
 
 /// Smitten's version, such as `"0.1.0"`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

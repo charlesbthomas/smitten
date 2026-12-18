@@ -206,3 +206,70 @@ a console window alongside the game:
 A game built this way has nowhere to print. Set `Config::console` to `true`
 to open a console for its output anyway, which helps while testing a
 release build.
+
+## Android: the APK
+
+`cargo smitten package --android` builds the game for Android and makes an
+APK, `target/package/<name>-android.apk`, with the game's assets inside.
+SDL's Java side loads the game as a library, so the game's code goes in
+the package's library (`src/lib.rs`), with a function that runs it, and
+names that function with `smitten::android_main!`:
+
+```rust
+// src/lib.rs
+pub fn run() {
+    smitten::run::<Pong>(Config::default());
+}
+
+smitten::android_main!(run);
+```
+
+```rust
+// src/main.rs: the desktop program
+fn main() {
+    pong::run();
+}
+```
+
+On the first launch of each install the app copies the assets out of the
+APK into its own storage and runs the game from there, so the game reads
+its files as it does on the desktop. Saves go to the app's storage. A
+panic is written to Android's log: read it with `adb logcat -s <package>`.
+
+The build needs the Android SDK (`ANDROID_HOME`, with platform 35), an
+NDK (`ANDROID_NDK_HOME`, or the newest in the SDK),
+[cargo-ndk](https://github.com/bbqsrc/cargo-ndk), Gradle 8.9 or newer,
+CMake, Ninja, a JDK 17 or newer and the Rust target
+(`rustup target add aarch64-linux-android`). Each run writes a fresh
+Gradle project to `target/smitten-android/`; there is no Android project
+to keep in the game.
+
+The app uses the same `name`, `identifier` and `icon` as the macOS app,
+and the package's version. The rest is set here:
+
+```toml
+[package.metadata.smitten.android]
+orientation = "landscape" # or "portrait" or "any"; landscape is the default
+min-sdk = 26              # the oldest Android it installs on, the default
+version-code = 7          # orders updates; made from the version if unset
+features = ["touch"]      # the game's features to build with
+```
+
+The game is built without its default features, since they may link SDL
+into the game, which Android's SDL cannot work with; list the ones it needs
+in `features`. `--abi x86_64` builds for the emulator instead of phones
+(repeat it for both).
+
+Without a keystore the APK is signed with the debug key: it installs, but
+a later build signed with another key will not install over it. Sign
+releases with your own key:
+
+```sh
+keytool -genkeypair -keystore game.jks -alias game -keyalg RSA -validity 10000
+SMITTEN_ANDROID_KEYSTORE_PASSWORD=... SMITTEN_ANDROID_KEY_ALIAS=game \
+  cargo smitten package --android --keystore game.jks
+```
+
+`SMITTEN_ANDROID_KEY_PASSWORD` is the key's password, when it differs from
+the keystore's, and `SMITTEN_ANDROID_KEYSTORE` stands in for `--keystore`
+in CI.

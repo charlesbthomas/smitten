@@ -1,0 +1,41 @@
+// Written by `cargo smitten package --android`; changes are overwritten.
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = '{{identifier}}'
+    compileSdk {{compile_sdk}}
+    defaultConfig {
+        applicationId '{{identifier}}'
+        minSdk {{min_sdk}}
+        targetSdk {{compile_sdk}}
+        versionCode {{version_code}}
+        versionName '{{version_name}}'
+    }
+    sourceSets.main {
+        // libmain.so and libSDL3.so for each ABI
+        jniLibs.srcDirs = ['../jniLibs']
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources {
+        // Sounds and images are compressed already: stored as they are,
+        // the first launch's copy out of the APK is quick.
+        noCompress += ['ogg', 'mp3', 'wav', 'png', 'jpg', 'ogv']
+        // Every asset ships, those starting with `.` or `_` included.
+        ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+{{signing_configs}}    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.{{signing_config}}
+        }
+    }
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+}

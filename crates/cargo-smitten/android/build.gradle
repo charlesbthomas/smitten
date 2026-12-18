@@ -1,0 +1,4 @@
+// Written by `cargo smitten package --android`; changes are overwritten.
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}
