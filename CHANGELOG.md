@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/charlesbthomas/smitten/compare/v0.4.0...v0.4.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* keep one GPU frame in flight on Android to stop frames losing draws ([#113](https://github.com/charlesbthomas/smitten/issues/113)) ([1cd131d](https://github.com/charlesbthomas/smitten/commit/1cd131d220c8e5307ead5f35955e88b92a3e03e8))
+
 ## [0.4.0](https://github.com/charlesbthomas/smitten/compare/v0.3.0...v0.4.0) (2026-12-18)
 
 
