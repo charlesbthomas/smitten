@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/charlesbthomas/smitten/compare/v0.4.1...v0.5.0) (2026-12-18)
+
+
+### Features
+
+* package Android APKs with cargo smitten package --android ([#115](https://github.com/charlesbthomas/smitten/issues/115)) ([3a7fa73](https://github.com/charlesbthomas/smitten/commit/3a7fa73bbe8e32838a109829a3acc49a22fcae66))
+
 ## [0.4.1](https://github.com/charlesbthomas/smitten/compare/v0.4.0...v0.4.1) (2026-12-18)
 
 
