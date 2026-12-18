@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 
 use zip::write::SimpleFileOptions;
 
+use crate::android;
 use crate::assets;
 use crate::macos;
 
@@ -33,16 +34,32 @@ pub struct Options {
     /// Files and folders to ship beside the assets, on top of the
     /// metadata's `extra`.
     pub extra: Vec<PathBuf>,
+    /// Package an Android APK instead of for this computer.
+    pub android: bool,
+    /// Android: the ABIs to build for (arm64-v8a when none are given).
+    pub abis: Vec<android::Abi>,
+    /// Android: how to sign the APK.
+    pub android_signing: android::Signing,
 }
 
 /// Which executable of the package to ship.
 #[derive(Debug, Default, PartialEq)]
 pub enum Target {
-    /// The package's only binary.
+    /// The package's only binary, or for Android its library.
     #[default]
     DefaultBin,
     Bin(String),
     Example(String),
+    /// The package's library (Android).
+    Lib,
+}
+
+/// Which kind of target the game is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Bin,
+    Example,
+    Lib,
 }
 
 impl Options {
@@ -71,8 +88,25 @@ impl Options {
                 "--exclude" => options.exclude.push(value()?),
                 "--embed-assets" => options.embed_assets = true,
                 "--extra" => options.extra.push(PathBuf::from(value()?)),
+                "--lib" => options.target = Target::Lib,
+                "--android" => options.android = true,
+                "--abi" => options.abis.push(value()?.parse()?),
+                "--keystore" => options.android_signing.keystore = Some(PathBuf::from(value()?)),
                 other => return Err(format!("unknown option `{other}`")),
             }
+        }
+        let android_only = !options.abis.is_empty()
+            || options.android_signing != android::Signing::default()
+            || options.target == Target::Lib;
+        if android_only && !options.android {
+            return Err("`--lib`, `--abi` and `--keystore` are for `--android`".to_string());
+        }
+        if options.android && matches!(options.target, Target::Bin(_) | Target::Example(_)) {
+            return Err(
+                "Android runs the game from the package's library, which calls \
+                 `smitten::android_main!`, not from a binary or an example"
+                    .to_string(),
+            );
         }
         if options.signing.notary_profile.is_some() && options.signing.identity.is_none() {
             return Err(
@@ -96,6 +130,11 @@ impl Options {
             .notary_profile
             .take()
             .or_else(|| var("SMITTEN_NOTARY_PROFILE"));
+        let android = &mut self.android_signing;
+        android.keystore = android
+            .keystore
+            .take()
+            .or_else(|| var("SMITTEN_ANDROID_KEYSTORE").map(PathBuf::from));
         self
     }
 }
@@ -107,9 +146,10 @@ struct Project {
     /// The folder holding the package's `Cargo.toml`.
     folder: PathBuf,
     target_directory: PathBuf,
-    /// The name of the executable to ship, without an extension.
+    /// The name of the executable to ship, without an extension (for
+    /// Android, the library or example the game is).
     executable: String,
-    is_example: bool,
+    kind: Kind,
     version: String,
     /// The package's `[package.metadata.smitten]` table, with the
     /// `bin.<name>` or `example.<name>` table for the executable laid over
@@ -117,14 +157,20 @@ struct Project {
     settings: serde_json::Value,
 }
 
-fn cargo() -> Command {
+pub(crate) fn cargo() -> Command {
     // Cargo sets this for its subcommands, so the same cargo is used.
     Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
 
 fn read_metadata() -> Result<serde_json::Value, String> {
+    cargo_metadata(&["--no-deps"])
+}
+
+/// `cargo metadata` with `extra` arguments, as JSON.
+fn cargo_metadata(extra: &[&str]) -> Result<serde_json::Value, String> {
     let output = cargo()
-        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .args(["metadata", "--format-version", "1"])
+        .args(extra)
         .output()
         .map_err(|error| format!("could not run cargo: {error}"))?;
     if !output.status.success() {
@@ -197,11 +243,26 @@ fn find_project(
             ))
         }
     };
-    let (executable, is_example) = match &options.target {
-        Target::Bin(wanted) => (pick(wanted, "bin", "binary")?, false),
-        Target::Example(wanted) => (pick(wanted, "example", "example")?, true),
+    let library = || {
+        ["lib", "rlib"]
+            .iter()
+            .find_map(|kind| targets_of_kind(kind).first().map(|name| name.to_string()))
+    };
+    let (executable, kind) = match &options.target {
+        Target::Bin(wanted) => (pick(wanted, "bin", "binary")?, Kind::Bin),
+        Target::Example(wanted) => (pick(wanted, "example", "example")?, Kind::Example),
+        Target::Lib | Target::DefaultBin if options.android => match library() {
+            Some(lib) => (lib, Kind::Lib),
+            None => {
+                return Err(format!(
+                    "`{name}` has no library for Android to start: Android runs the game \
+                     from a library that calls `smitten::android_main!`"
+                ));
+            }
+        },
+        Target::Lib => return Err("`--lib` is for `--android`".to_string()),
         Target::DefaultBin => match targets_of_kind("bin").as_slice() {
-            [only] => (only.to_string(), false),
+            [only] => (only.to_string(), Kind::Bin),
             [] => {
                 return Err(format!(
                     "`{name}` has no binary to package; choose an example with `--example <name>`"
@@ -218,7 +279,10 @@ fn find_project(
 
     let settings = settings_for(
         &package["metadata"]["smitten"],
-        if is_example { "example" } else { "bin" },
+        match kind {
+            Kind::Example => "example",
+            Kind::Bin | Kind::Lib => "bin",
+        },
         &executable,
     )?;
     Ok(Project {
@@ -226,7 +290,7 @@ fn find_project(
         package: name,
         target_directory: PathBuf::from(metadata["target_directory"].as_str().unwrap_or("target")),
         executable,
-        is_example,
+        kind,
         version: package["version"].as_str().unwrap_or("0.0.0").to_string(),
         settings,
     })
@@ -469,6 +533,9 @@ pub fn run(options: Options) -> Result<String, String> {
     }
     let current = std::env::current_dir().map_err(|error| error.to_string())?;
     let project = find_project(&read_metadata()?, &options, &current)?;
+    if options.android {
+        return package_android(&project, &options);
+    }
     let bundle = if cfg!(target_os = "macos") {
         Some(bundle_info(&project, &options)?)
     } else {
@@ -494,10 +561,9 @@ pub fn run(options: Options) -> Result<String, String> {
     // library for players to be missing.
     let mut build = cargo();
     build.args(["build", "--release", "-p", &project.package]);
-    build.args(if project.is_example {
-        ["--example", &project.executable]
-    } else {
-        ["--bin", &project.executable]
+    build.args(match project.kind {
+        Kind::Example => ["--example", &project.executable],
+        Kind::Bin | Kind::Lib => ["--bin", &project.executable],
     });
     build.args(["--features", "smitten/sdl-static"]);
     // Smitten's build script builds this zip into the game when it is set,
@@ -521,7 +587,7 @@ pub fn run(options: Options) -> Result<String, String> {
     }
 
     let mut built = project.target_directory.join("release");
-    if project.is_example {
+    if project.kind == Kind::Example {
         built.push("examples");
     }
     built.push(&file_name);
@@ -574,6 +640,97 @@ pub fn run(options: Options) -> Result<String, String> {
         project.executable,
         folder.display(),
         zip_path.display(),
+        selection.notes()
+    ))
+}
+
+/// Builds the game for Android and makes its APK in `out`, named
+/// `<executable>-android.apk`.
+fn package_android(project: &Project, options: &Options) -> Result<String, String> {
+    let settings = android::Settings::from_metadata(&project.settings["android"])?;
+    let asset_settings = asset_settings(project, options)?;
+    if asset_settings.embed {
+        return Err(
+            "Android ships the assets in the APK; package it without `embed-assets`".into(),
+        );
+    }
+    let selection = assets::select(&asset_settings)?;
+    let extras = assets::select_extras(&extra_list(project, options)?, &["assets".to_string()])?;
+    let files = loose_entries(&selection, &extras);
+    // The name and identifier are the macOS app's, the same settings.
+    let bundle = bundle_info(project, options)?;
+    if !android::valid_identifier(&bundle.identifier) {
+        return Err(format!(
+            "`{}` cannot be an Android application id: it needs two or more parts split by \
+             dots, each a letter then letters, digits or `_`",
+            bundle.identifier
+        ));
+    }
+    let info = android::AppInfo {
+        name: bundle.name,
+        identifier: bundle.identifier,
+        version_name: project.version.clone(),
+        version_code: settings
+            .version_code
+            .unwrap_or_else(|| android::version_code(&project.version)),
+        min_sdk: settings.min_sdk.unwrap_or(android::DEFAULT_MIN_SDK),
+        orientation: settings.orientation,
+    };
+    let toolchain = android::Toolchain::find(|name| std::env::var(name).ok())?;
+    let abis = if options.abis.is_empty() {
+        vec![android::Abi::Arm64]
+    } else {
+        options.abis.clone()
+    };
+
+    let folder = project
+        .target_directory
+        .join("smitten-android")
+        .join(&project.executable);
+    android::Build {
+        package: &project.package,
+        library: &project.executable,
+        target_directory: &project.target_directory,
+        settings: &settings,
+        abis: &abis,
+        toolchain: &toolchain,
+    }
+    .libraries(&folder.join("jniLibs"))?;
+    let sdl_java = android::sdl_java(&cargo_metadata(&[])?)?;
+    android::write_project(
+        &folder,
+        &info,
+        &options.android_signing,
+        &icon_png(project, options)?,
+        &sdl_java,
+        &files,
+    )?;
+    let built = android::assemble(&folder, &toolchain)?;
+
+    let out = options
+        .out
+        .clone()
+        .unwrap_or_else(|| project.target_directory.join("package"));
+    fs::create_dir_all(&out)
+        .map_err(|error| format!("could not create {}: {error}", out.display()))?;
+    let apk = out.join(format!("{}-android.apk", project.executable));
+    fs::copy(&built, &apk)
+        .map_err(|error| format!("could not copy {}: {error}", built.display()))?;
+
+    let abi_names: Vec<&str> = abis.iter().map(|abi| abi.name()).collect();
+    let mut where_assets = selection.describe();
+    if !extras.files.is_empty() {
+        where_assets.push_str(&format!(" and {}", extras.describe()));
+    }
+    let signed = match &options.android_signing.keystore {
+        Some(keystore) => format!("signed with {}", keystore.display()),
+        None => "signed with the debug key (set a keystore before sharing it)".to_string(),
+    };
+    Ok(format!(
+        "Packaged {} for Android ({}) with {where_assets}, {signed}.\n  APK: {}{}",
+        info.name,
+        abi_names.join(", "),
+        apk.display(),
         selection.notes()
     ))
 }
@@ -786,6 +943,50 @@ mod tests {
     }
 
     #[test]
+    fn android_options_are_read_from_the_command_line() {
+        let options = Options::parse(&args(&[
+            "--android",
+            "--abi",
+            "arm64-v8a",
+            "--abi",
+            "x86_64",
+            "--keystore",
+            "game.jks",
+        ]))
+        .unwrap();
+        assert!(options.android);
+        assert_eq!(
+            options.abis,
+            vec![android::Abi::Arm64, android::Abi::X86_64]
+        );
+        assert_eq!(
+            options.android_signing.keystore,
+            Some(PathBuf::from("game.jks"))
+        );
+        assert!(Options::parse(&args(&["--abi", "arm64-v8a"])).is_err());
+        assert!(Options::parse(&args(&["--android", "--bin", "game"])).is_err());
+        assert!(Options::parse(&args(&["--android", "--abi", "mips"])).is_err());
+    }
+
+    #[test]
+    fn android_starts_the_game_from_its_library() {
+        let android = Options::parse(&args(&["--android", "-p", "library"])).unwrap();
+        let project = find_project(&metadata(), &android, Path::new("/work")).unwrap();
+        assert_eq!(
+            (project.executable.as_str(), project.kind),
+            ("library", Kind::Lib)
+        );
+        assert!(Options::parse(&args(&["--android", "--example", "demo"])).is_err());
+        // a package with only binaries has nothing for Android to start
+        let game = Options::parse(&args(&["--android", "-p", "game"])).unwrap();
+        assert!(
+            find_project(&metadata(), &game, Path::new("/work"))
+                .unwrap_err()
+                .contains("no library")
+        );
+    }
+
+    #[test]
     fn bad_options_are_reported() {
         assert!(
             Options::parse(&args(&["--bin"]))
@@ -810,7 +1011,7 @@ mod tests {
                 folder: PathBuf::from("/work/game"),
                 target_directory: PathBuf::from("/work/target"),
                 executable: "game".to_string(),
-                is_example: false,
+                kind: Kind::Bin,
                 version: "0.0.0".to_string(),
                 settings: serde_json::Value::Null,
             }
@@ -822,7 +1023,7 @@ mod tests {
         let options = Options::parse(&args(&["-p", "game", "--example", "demo"])).unwrap();
         let project = find_project(&metadata(), &options, Path::new("/work")).unwrap();
         assert_eq!(project.executable, "demo");
-        assert!(project.is_example);
+        assert_eq!(project.kind, Kind::Example);
     }
 
     #[test]
