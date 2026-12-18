@@ -93,6 +93,9 @@ impl SdlBackend {
         // valid for the duration of its call, and each failure path releases
         // what was created before it.
         unsafe {
+            // Before SDL_Init, which reads it as the touch devices start.
+            let touch_as_mouse = if config.touch_as_mouse { c"1" } else { c"0" };
+            SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, touch_as_mouse.as_ptr());
             if !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) {
                 return Err(format!("SDL_Init failed: {}", sdl_error()));
             }
