@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/charlesbthomas/smitten/compare/v0.3.0...v0.4.0) (2026-12-18)
+
+
+### Features
+
+* add Config::touch_as_mouse to stop SDL reporting fingers as the mouse ([#111](https://github.com/charlesbthomas/smitten/issues/111)) ([93739f8](https://github.com/charlesbthomas/smitten/commit/93739f8556f06a6e57f46496f4d49471c9876a78))
+
 ## [0.3.0](https://github.com/charlesbthomas/smitten/compare/v0.2.0...v0.3.0) (2026-12-12)
 
 
