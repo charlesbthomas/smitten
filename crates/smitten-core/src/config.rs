@@ -98,6 +98,12 @@ pub struct Config {
     /// their files change on disk while the game runs. On by default in debug builds, so
     /// `cargo run` picks up edits, and off in release builds.
     pub hot_reload: bool,
+    /// Whether a finger on a touch screen is also reported as the mouse:
+    /// the first finger moves the pointer and presses its left button. On
+    /// by default, so a game that only needs taps can use the mouse
+    /// callbacks alone. Turn it off for a game that reads the touch
+    /// callbacks itself, so a finger is not seen twice.
+    pub touch_as_mouse: bool,
 }
 
 impl Default for Config {
@@ -128,6 +134,7 @@ impl Default for Config {
             stencil: true,
             gamma_correct: false,
             hot_reload: cfg!(debug_assertions),
+            touch_as_mouse: true,
         }
     }
 }

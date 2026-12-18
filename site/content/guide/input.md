@@ -182,7 +182,8 @@ The `touch_pressed`, `touch_moved` and `touch_released` callbacks take a
 `position`, `delta` and `pressure`. `touch::touches()` lists the fingers on
 the screen now, and `touch::position(id)` says where one is. The first
 finger is also reported as the mouse, so a game that only needs taps can
-use `mouse_pressed` alone.
+use `mouse_pressed` alone. A game that reads the fingers itself sets
+`touch_as_mouse: false` in its `Config`, so a finger is not seen twice.
 
 ## Trying it out
 
