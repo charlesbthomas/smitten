@@ -194,6 +194,15 @@ impl SdlBackend {
                 return Err(message);
             }
 
+            // On Android, keep one frame in flight. With SDL's default of
+            // two, an Adreno GPU (Galaxy Z Fold7) showed frames missing a
+            // random set of their draws whenever offscreen canvases were in
+            // use: a flicker that waiting for each frame before starting the
+            // next one cures. It costs some throughput, which phones running
+            // a 2D game can spare. If SDL refuses, the default stands.
+            #[cfg(target_os = "android")]
+            SDL_SetGPUAllowedFramesInFlight(device, 1);
+
             let mut composition = SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
             if config.gamma_correct
                 && SDL_WindowSupportsGPUSwapchainComposition(
