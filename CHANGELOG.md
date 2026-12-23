@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/charlesbthomas/smitten/compare/v0.5.0...v0.5.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* claim the window again after an Android app returns from the background ([#117](https://github.com/charlesbthomas/smitten/issues/117)) ([9507b67](https://github.com/charlesbthomas/smitten/commit/9507b6798f040da21e1e84b4fe15df1ea5adb530))
+
 ## [0.5.0](https://github.com/charlesbthomas/smitten/compare/v0.4.1...v0.5.0) (2026-12-18)
 
 
