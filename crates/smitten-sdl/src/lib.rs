@@ -9,6 +9,7 @@
 pub mod android;
 mod audio;
 mod renderer;
+mod screen;
 mod shader;
 
 use std::collections::HashMap;
@@ -31,6 +32,7 @@ use smitten_core::{
 };
 
 use renderer::Renderer;
+use screen::Screen;
 
 /// A window and GPU device owned through SDL3.
 #[allow(missing_debug_implementations)] // Raw SDL handles have nothing to show.
@@ -66,6 +68,9 @@ pub struct SdlBackend {
     /// Whether the window was last reported shown rather than hidden or
     /// minimized.
     visible: bool,
+    /// Whether the window is claimed by the GPU device, which it is not
+    /// while the app is in the background (see `screen`).
+    screen: Screen,
     /// The device's own vibration motor, opened on the first `vibrate`.
     /// Null if it has not been opened or there is none.
     vibrator: *mut SDL_Haptic,
@@ -78,6 +83,15 @@ pub(crate) fn sdl_error() -> String {
     unsafe { CStr::from_ptr(SDL_GetError()) }
         .to_string_lossy()
         .into_owned()
+}
+
+/// How the swapchain presents: waiting for the display's refresh or not.
+fn present_mode(vsync: bool) -> SDL_GPUPresentMode {
+    if vsync {
+        SDL_GPU_PRESENTMODE_VSYNC
+    } else {
+        SDL_GPU_PRESENTMODE_IMMEDIATE
+    }
 }
 
 fn c_string(text: &str) -> CString {
@@ -268,6 +282,7 @@ impl SdlBackend {
                 composition,
                 content_scaling: config.dpi_scaling,
                 visible: true,
+                screen: Screen::Claimed,
                 vibrator: ptr::null_mut(),
                 vibrator_tried: false,
             })
@@ -297,7 +312,9 @@ impl Drop for SdlBackend {
                 SDL_CloseHaptic(self.vibrator);
             }
             ManuallyDrop::drop(&mut self.renderer);
-            SDL_ReleaseWindowFromGPUDevice(self.device, self.window);
+            if self.screen == Screen::Claimed {
+                SDL_ReleaseWindowFromGPUDevice(self.device, self.window);
+            }
             SDL_DestroyGPUDevice(self.device);
             SDL_DestroyWindow(self.window);
             SDL_Quit();
@@ -311,6 +328,7 @@ impl Backend for SdlBackend {
         unsafe {
             let mut event: SDL_Event = std::mem::zeroed();
             while SDL_PollEvent(&mut event) {
+                self.follow_app_lifecycle(&event);
                 if let Some(translated) = self.translate(&event) {
                     return Some(translated);
                 }
@@ -337,6 +355,7 @@ impl Backend for SdlBackend {
                 if !SDL_WaitEventTimeout(&mut event, wait) {
                     return None;
                 }
+                self.follow_app_lifecycle(&event);
                 if let Some(translated) = self.translate(&event) {
                     return Some(translated);
                 }
@@ -842,7 +861,14 @@ impl Backend for SdlBackend {
     }
 
     fn present(&mut self, frame: &Frame) {
-        self.renderer.present(self.window, frame);
+        if self.screen.claims_before_frame() {
+            self.claim_screen();
+        }
+        if self.screen.shows_frames() {
+            self.renderer.present(self.window, frame);
+        } else {
+            self.renderer.render_offscreen(frame);
+        }
     }
 
     fn render_offscreen(&mut self, frame: &Frame) {
@@ -950,11 +976,13 @@ impl Backend for SdlBackend {
     }
 
     fn set_vsync(&mut self, vsync: bool) -> Result<(), String> {
-        let mode = if vsync {
-            SDL_GPU_PRESENTMODE_VSYNC
-        } else {
-            SDL_GPU_PRESENTMODE_IMMEDIATE
-        };
+        // A window that is not claimed has no swapchain to change: claiming
+        // it again sets this.
+        if self.screen != Screen::Claimed {
+            self.vsync = vsync;
+            return Ok(());
+        }
+        let mode = present_mode(vsync);
         // SAFETY: the device and the window it has claimed are alive.
         unsafe {
             if !SDL_WindowSupportsGPUPresentMode(self.device, self.window, mode) {
@@ -1577,6 +1605,53 @@ impl Backend for SdlBackend {
 }
 
 impl SdlBackend {
+    /// Lets go of the window as the app goes to the background, and claims
+    /// it again when the app comes back, so that the screen is drawn to a
+    /// surface made from the window as it is now (see `screen`). Only
+    /// phones send these events.
+    fn follow_app_lifecycle(&mut self, event: &SDL_Event) {
+        // SAFETY: every event starts with its type.
+        let kind = SDL_EventType(unsafe { event.r#type });
+        if kind == SDL_EVENT_DID_ENTER_BACKGROUND {
+            if self.screen.releases_for_background() {
+                // SAFETY: the device and the window it has claimed are
+                // alive. SDL waits for the GPU to finish with the window
+                // first.
+                unsafe { SDL_ReleaseWindowFromGPUDevice(self.device, self.window) };
+            }
+            self.screen = Screen::Background;
+        } else if kind == SDL_EVENT_DID_ENTER_FOREGROUND && self.screen.claims_for_foreground() {
+            self.claim_screen();
+        }
+    }
+
+    /// Claims the window for the GPU device again, with the swapchain it
+    /// had: the same encoding, and no vsync if the display still allows
+    /// it. If the window cannot be claimed, the next frame tries again.
+    fn claim_screen(&mut self) {
+        // SAFETY: the device and the window are alive, and the window is
+        // not claimed, so claiming it does not count it twice.
+        unsafe {
+            if !SDL_ClaimWindowForGPUDevice(self.device, self.window) {
+                self.screen = Screen::after_claiming(false);
+                return;
+            }
+            self.screen = Screen::after_claiming(true);
+            let mode = present_mode(self.vsync);
+            if !SDL_SetGPUSwapchainParameters(self.device, self.window, self.composition, mode) {
+                // The encoding was allowed before, so it is the present
+                // mode the display no longer allows. Vsync always is.
+                SDL_SetGPUSwapchainParameters(
+                    self.device,
+                    self.window,
+                    self.composition,
+                    SDL_GPU_PRESENTMODE_VSYNC,
+                );
+                self.vsync = true;
+            }
+        }
+    }
+
     /// Turns an SDL event into a Smitten one, if Smitten has an equivalent.
     ///
     /// # Safety
@@ -2292,6 +2367,9 @@ pub fn open_console() {}
 
 #[cfg(test)]
 mod tests {
+    use smitten_core::Color;
+    use smitten_core::backend::{MAX_TARGETS, Pass};
+
     use super::*;
 
     #[test]
@@ -2411,5 +2489,83 @@ mod tests {
         assert_eq!(locale_name("en", Some("US")), "en_US");
         assert_eq!(locale_name("fr", None), "fr");
         assert_eq!(locale_name("de", Some("")), "de");
+    }
+
+    /// Sends SDL an app lifecycle event, as Android's side of SDL does,
+    /// and lets the backend read it.
+    fn send_app_event(backend: &mut SdlBackend, kind: SDL_EventType) {
+        // SAFETY: a zeroed event with only its type set is a valid app
+        // event, which carries nothing else.
+        unsafe {
+            let mut event: SDL_Event = std::mem::zeroed();
+            event.r#type = kind.into();
+            assert!(SDL_PushEvent(&mut event), "{}", sdl_error());
+        }
+        while backend.poll_event().is_some() {}
+    }
+
+    /// Draws one frame that clears the screen.
+    fn clear_screen(backend: &mut SdlBackend) {
+        let pass = Pass {
+            target: None,
+            extra_targets: [None; MAX_TARGETS - 1],
+            clear: Some(Color::rgb(0.2, 0.4, 0.6)),
+            extra_clears: [None; MAX_TARGETS - 1],
+            slices: [TargetSlice::default(); MAX_TARGETS],
+            clear_stencil: None,
+            clear_depth: None,
+            depth_target: None,
+            first_call: 0,
+            call_count: 0,
+        };
+        backend.present(&Frame {
+            vertices: &[],
+            calls: &[],
+            uniforms: &[],
+            textures: &[],
+            meshes: &[],
+            passes: &[pass],
+        });
+    }
+
+    /// The real window and GPU device, on SDL's offscreen video driver, go
+    /// through the app going to the background and coming back: the
+    /// window is let go of, frames in the background draw nothing to it,
+    /// and coming back claims it again with the swapchain it had.
+    ///
+    /// Needs a Vulkan driver (on Linux, Mesa's lavapipe will do), so it
+    /// is left out of the usual run:
+    /// `cargo test -p smitten-sdl -- --ignored --test-threads=1`.
+    #[test]
+    #[ignore = "needs a Vulkan driver"]
+    fn lets_go_of_the_window_in_the_background_and_claims_it_again_on_return() {
+        // SAFETY: the hint is set before SDL starts its video.
+        unsafe { SDL_SetHint(SDL_HINT_VIDEO_DRIVER, c"offscreen".as_ptr()) };
+        let mut backend = SdlBackend::new(&Config::default()).expect("a window and GPU device");
+        // SAFETY: the device and window are alive.
+        let format = unsafe { SDL_GetGPUSwapchainTextureFormat(backend.device, backend.window) };
+        assert_eq!(backend.screen, Screen::Claimed);
+        clear_screen(&mut backend);
+
+        send_app_event(&mut backend, SDL_EVENT_DID_ENTER_BACKGROUND);
+        assert_eq!(backend.screen, Screen::Background);
+        // SAFETY: the device and window are alive.
+        let unclaimed = unsafe { SDL_GetGPUSwapchainTextureFormat(backend.device, backend.window) };
+        assert_eq!(
+            unclaimed.0, SDL_GPU_TEXTUREFORMAT_INVALID.0,
+            "the window was let go of"
+        );
+        // A frame drawn in the background neither claims the window nor
+        // fails; vsync set there waits for the window to come back.
+        clear_screen(&mut backend);
+        assert_eq!(backend.screen, Screen::Background);
+        backend.set_vsync(true).expect("vsync is kept for later");
+
+        send_app_event(&mut backend, SDL_EVENT_DID_ENTER_FOREGROUND);
+        assert_eq!(backend.screen, Screen::Claimed);
+        // SAFETY: as above.
+        let claimed = unsafe { SDL_GetGPUSwapchainTextureFormat(backend.device, backend.window) };
+        assert_eq!(claimed.0, format.0, "the screen's pipelines still fit it");
+        clear_screen(&mut backend);
     }
 }
